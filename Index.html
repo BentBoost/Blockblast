@@ -1,0 +1,181 @@
+
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block Blast</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px 8px;background:#10152b;color:white;font-family:Arial;text-align:center;user-select:none}
+h1{color:#ffcf38}
+#score{font-size:22px;margin:14px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;width:min(92vw,440px);aspect-ratio:1;margin:15px auto;padding:5px;background:#242c4b;border-radius:12px}
+.cell{background:#343d5e;border-radius:5px}
+#pieces{display:flex;justify-content:center;align-items:center;gap:15px;min-height:110px;margin:20px auto}
+.piece{display:grid;gap:3px;padding:8px;cursor:grab;touch-action:none}
+.mini{width:23px;height:23px;border-radius:4px;pointer-events:none}
+button{background:#ffcf38;border:0;border-radius:10px;padding:12px 25px;font-size:17px;font-weight:bold}
+#message{min-height:28px;color:#ffcf38}
+#preview{position:fixed;z-index:1000;display:grid;gap:3px;pointer-events:none;transform:translate(-50%,-50%)}
+.preview-cell{width:28px;height:28px;border-radius:5px}
+</style>
+</head>
+<body>
+<h1>🧱 BLOCK BLAST</h1>
+<div id="score">Score: 0 | Record: 0</div>
+<div id="board"></div>
+<div id="message">Sleep de blokjes naar het bord!</div>
+<div id="pieces"></div>
+<button onclick="restart()">Opnieuw spelen</button>
+<div id="preview"></div>
+
+<script>
+const N=8;
+const colors=["#259cff","#ffcf38","#42d66b","#ff8c35","#ff65a8","#a66bff"];
+const shapes=[
+[[0,0]],[[0,0],[0,1]],[[0,0],[1,0]],
+[[0,0],[0,1],[1,0],[1,1]],
+[[0,0],[1,0],[2,0]],[[0,0],[0,1],[0,2]],
+[[0,0],[1,0],[2,0],[2,1]],
+[[0,0],[0,1],[0,2],[1,1]],
+[[0,0],[1,0],[1,1]],
+[[0,0],[0,1],[0,2],[0,3]],
+[[0,0],[1,0],[2,0],[3,0]]
+];
+
+let board,score=0,best=Number(localStorage.getItem("bbBest")||0);
+let pieces=[],drag=null;
+const boardEl=document.getElementById("board");
+const piecesEl=document.getElementById("pieces");
+const preview=document.getElementById("preview");
+
+function restart(){
+ board=Array.from({length:N},()=>Array(N).fill(null));
+ score=0;drag=null;preview.innerHTML="";
+ boardEl.innerHTML="";
+ for(let i=0;i<64;i++){
+  const d=document.createElement("div");d.className="cell";boardEl.appendChild(d);
+ }
+ newPieces();update();
+ document.getElementById("message").textContent="Sleep een blokje naar het bord!";
+}
+function newPieces(){
+ pieces=Array.from({length:3},()=>({
+  shape:shapes[Math.floor(Math.random()*shapes.length)].map(p=>[...p]),
+  color:colors[Math.floor(Math.random()*colors.length)]
+ }));
+ drawPieces();
+}
+function drawPieces(){
+ piecesEl.innerHTML="";
+ pieces.forEach((p,i)=>{
+  if(!p){const spacer=document.createElement("div");spacer.style.width="75px";piecesEl.appendChild(spacer);return;}
+  const el=document.createElement("div");el.className="piece";el.dataset.index=i;
+  const rows=Math.max(...p.shape.map(v=>v[0]))+1;
+  const cols=Math.max(...p.shape.map(v=>v[1]))+1;
+  el.style.gridTemplateColumns=`repeat(${cols},23px)`;
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+   const d=document.createElement("div");d.className="mini";
+   d.style.background=p.color;
+   d.style.visibility=p.shape.some(v=>v[0]===r&&v[1]===c)?"visible":"hidden";
+   el.appendChild(d);
+  }
+  el.addEventListener("pointerdown",e=>startDrag(e,i,el));
+  piecesEl.appendChild(el);
+ });
+}
+function startDrag(e,i,el){
+ e.preventDefault();if(!pieces[i]||drag)return;
+ drag={index:i,piece:pieces[i],element:el};
+ el.style.opacity=".3";
+ showPreview(drag.piece,e.clientX,e.clientY);
+ window.addEventListener("pointermove",moveDrag);
+ window.addEventListener("pointerup",endDrag,{once:true});
+ window.addEventListener("pointercancel",cancelDrag,{once:true});
+}
+function showPreview(p,x,y){
+ preview.innerHTML="";
+ const rows=Math.max(...p.shape.map(v=>v[0]))+1;
+ const cols=Math.max(...p.shape.map(v=>v[1]))+1;
+ preview.style.gridTemplateColumns=`repeat(${cols},28px)`;
+ for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+  const d=document.createElement("div");d.className="preview-cell";
+  if(p.shape.some(v=>v[0]===r&&v[1]===c))d.style.background=p.color;
+  preview.appendChild(d);
+ }
+ movePreview(x,y);
+}
+function movePreview(x,y){preview.style.left=x+"px";preview.style.top=y+"px";}
+function moveDrag(e){if(drag)movePreview(e.clientX,e.clientY);}
+function cancelDrag(){
+ if(!drag)return;
+ drag.element.style.opacity="1";drag=null;preview.innerHTML="";
+ window.removeEventListener("pointermove",moveDrag);
+}
+function endDrag(e){
+ if(!drag)return;
+ window.removeEventListener("pointermove",moveDrag);
+ const p=drag.piece,i=drag.index,el=drag.element;
+ el.style.opacity="1";drag=null;preview.innerHTML="";
+
+ // Vind het dichtstbijzijnde bordvakje bij de muis.
+ let nearest=null,dist=Infinity;
+ [...boardEl.children].forEach((cell,index)=>{
+  const r=cell.getBoundingClientRect();
+  const d=Math.hypot(e.clientX-(r.left+r.width/2),e.clientY-(r.top+r.height/2));
+  if(d<dist){dist=d;nearest=index;}
+ });
+ const boardRect=boardEl.getBoundingClientRect();
+ if(e.clientX<boardRect.left-30||e.clientX>boardRect.right+30||
+    e.clientY<boardRect.top-30||e.clientY>boardRect.bottom+30)return;
+
+ const baseR=Math.floor(nearest/N),baseC=nearest%N;
+ let chosen=null,bestDist=Infinity;
+
+ // Zoek een geldige positie zo dicht mogelijk bij het gekozen vakje.
+ for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+  if(!canPlace(p,r,c))continue;
+  const d=Math.hypot(r-baseR,c-baseC);
+  if(d<bestDist){bestDist=d;chosen={r,c};}
+ }
+ if(!chosen){
+  document.getElementById("message").textContent="Geen vrije plaats voor dit blokje!";
+  return;
+ }
+ place(p,chosen.r,chosen.c);
+ pieces[i]=null;score+=p.shape.length;clearLines();
+ if(pieces.every(v=>v===null))newPieces();else drawPieces();
+ update();checkGameOver();
+ document.getElementById("message").textContent="Blokje geplaatst!";
+}
+function canPlace(p,r,c){
+ return p.shape.every(([a,b])=>r+a>=0&&r+a<N&&c+b>=0&&c+b<N&&board[r+a][c+b]===null);
+}
+function place(p,r,c){p.shape.forEach(([a,b])=>board[r+a][c+b]=p.color);}
+function clearLines(){
+ const rows=[],cols=[];
+ for(let r=0;r<N;r++)if(board[r].every(v=>v!==null))rows.push(r);
+ for(let c=0;c<N;c++)if(board.every(row=>row[c]!==null))cols.push(c);
+ rows.forEach(r=>board[r].fill(null));
+ cols.forEach(c=>{for(let r=0;r<N;r++)board[r][c]=null;});
+ score+=(rows.length+cols.length)*10;
+}
+function update(){
+ [...boardEl.children].forEach((el,i)=>{
+  const color=board[Math.floor(i/N)][i%N];
+  el.style.background=color||"#343d5e";
+ });
+ if(score>best){best=score;localStorage.setItem("bbBest",best);}
+ document.getElementById("score").textContent=`Score: ${score} | Record: ${best}`;
+}
+function checkGameOver(){
+ const possible=pieces.some(p=>p&&Array.from({length:N},(_,r)=>
+  Array.from({length:N},(_,c)=>canPlace(p,r,c)).some(Boolean)
+ ).some(Boolean));
+ if(!possible)document.getElementById("message").textContent="Game over! Score: "+score;
+}
+restart();
+</script>
+</body>
+</html>
